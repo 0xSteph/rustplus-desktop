@@ -117,14 +117,14 @@ namespace RustPlusDesk.Services
                 
                 if (regExitCode != 0)
                 {
-                    var edge = FindEdge();
-                    if (edge != null)
+                    var fallback = FindChromiumBrowser();
+                    if (fallback is { } fb)
                     {
                         var env = new (string key, string value)[] {
-                            ("PUPPETEER_EXECUTABLE_PATH", edge),
-                            ("CHROME_PATH", edge)
+                            ("PUPPETEER_EXECUTABLE_PATH", fb.Path),
+                            ("CHROME_PATH", fb.Path)
                         };
-                        _log("Chrome start failed. Trying fallback with Microsoft Edge...");
+                        _log($"Default Chrome launch failed. Trying fallback with {fb.Name}...");
                         regExitCode = await RunCliWithLoggingAsync(
                             node,
                             $"\"{cli}\" fcm-register --config-file=\"{ConfigPath}\"",
@@ -135,10 +135,17 @@ namespace RustPlusDesk.Services
                         );
                     }
                 }
-                
+
                 if (regExitCode != 0)
                 {
-                    _log("❌ Registering failed. Please ensure Chrome or Edge is installed, or run Start using Edge.");
+                    if (FindFirefox() != null)
+                    {
+                        _log("❌ Registering failed. Firefox was detected but the Rust+ pairing flow requires a Chromium-based browser. Please install Chrome, Edge, Brave, Vivaldi, Opera, or Chromium.");
+                    }
+                    else
+                    {
+                        _log("❌ Registering failed. Please install a Chromium-based browser (Chrome, Edge, Brave, Vivaldi, Opera, or Chromium).");
+                    }
                     _running = false;
                     Stopped?.Invoke(this, EventArgs.Empty);
                     return; // Stop here, do not start listener or loop
@@ -635,10 +642,10 @@ namespace RustPlusDesk.Services
                 return "❌ FCM-Zugangsdaten fehlen. Bitte zuerst „fcm-register“ ausführen.";
 
             if ((l.Contains("could not find") || l.Contains("not found") || l.Contains("enoent")) && l.Contains("chrome"))
-                return "❌ Kein Chrome/Chromium gefunden. Bitte Google Chrome installieren (oder Edge/Chromium verfügbar machen).";
+                return "❌ No Chromium-based browser found. Install Chrome, Edge, Brave, Vivaldi, Opera, or Chromium.";
 
             if (l.Contains("failed to launch") && l.Contains("chrome"))
-                return "❌ Chrome/Chromium ließ sich nicht starten (Antivirus/Policy/fehlende Rechte?).";
+                return "❌ Chromium-based browser failed to launch (antivirus / policy / missing permissions?).";
 
             if ((l.Contains("getaddrinfo") || l.Contains("enotfound") || l.Contains("eai_again")) && l.Contains("mtalk.google.com"))
                 return "⚠️ Keine Verbindung zu mtalk.google.com (Port 5228). Firewall/Proxy/DNS prüfen.";
@@ -696,6 +703,49 @@ namespace RustPlusDesk.Services
                                      "Microsoft", "Edge", "Application", "msedge.exe");
             string p2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                                      "Microsoft", "Edge", "Application", "msedge.exe");
+            return File.Exists(p1) ? p1 : (File.Exists(p2) ? p2 : null);
+        }
+
+        // Search the common Windows install locations for any Chromium-based browser
+        // that Puppeteer can drive. Returns the first one found, or null.
+        private static (string Name, string Path)? FindChromiumBrowser()
+        {
+            string pf    = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string pf86  = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+            var candidates = new (string Name, string Path)[]
+            {
+                ("Google Chrome",  Path.Combine(pf,    "Google", "Chrome", "Application", "chrome.exe")),
+                ("Google Chrome",  Path.Combine(pf86,  "Google", "Chrome", "Application", "chrome.exe")),
+                ("Google Chrome",  Path.Combine(local, "Google", "Chrome", "Application", "chrome.exe")),
+                ("Microsoft Edge", Path.Combine(pf86,  "Microsoft", "Edge", "Application", "msedge.exe")),
+                ("Microsoft Edge", Path.Combine(pf,    "Microsoft", "Edge", "Application", "msedge.exe")),
+                ("Brave",          Path.Combine(pf,    "BraveSoftware", "Brave-Browser", "Application", "brave.exe")),
+                ("Brave",          Path.Combine(pf86,  "BraveSoftware", "Brave-Browser", "Application", "brave.exe")),
+                ("Brave",          Path.Combine(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe")),
+                ("Vivaldi",        Path.Combine(local, "Vivaldi", "Application", "vivaldi.exe")),
+                ("Vivaldi",        Path.Combine(pf,    "Vivaldi", "Application", "vivaldi.exe")),
+                ("Opera",          Path.Combine(local, "Programs", "Opera", "opera.exe")),
+                ("Opera GX",       Path.Combine(local, "Programs", "Opera GX", "opera.exe")),
+                ("Opera",          Path.Combine(pf,    "Opera", "opera.exe")),
+                ("Chromium",       Path.Combine(pf,    "Chromium", "Application", "chrome.exe")),
+            };
+
+            foreach (var c in candidates)
+                if (File.Exists(c.Path)) return c;
+
+            return null;
+        }
+
+        // Detected only so we can give a helpful "Firefox isn't supported by Puppeteer"
+        // message instead of a generic "install Chrome" failure.
+        private static string? FindFirefox()
+        {
+            string p1 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                                     "Mozilla Firefox", "firefox.exe");
+            string p2 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                                     "Mozilla Firefox", "firefox.exe");
             return File.Exists(p1) ? p1 : (File.Exists(p2) ? p2 : null);
         }
 
