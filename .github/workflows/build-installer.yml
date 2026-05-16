@@ -1,0 +1,54 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches:
+      - fix/browser-default-and-shopsearch
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore RustPlusDesktop/RustPlusDesk.csproj
+
+      - name: Publish (self-contained win-x64)
+        run: >
+          dotnet publish RustPlusDesktop/RustPlusDesk.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=false
+          -o RustPlusDesktop/bin/Installer/publish
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compile installer
+        shell: cmd
+        run: '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" RustPlusDesktop\Installer\Setup.iss'
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustPlusDesk-Setup
+          path: RustPlusDesktop/bin/Installer/RustPlusDesk-Setup.exe
+          if-no-files-found: error
+
+      - name: Upload publish folder (fallback if installer step fails)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RustPlusDesk-publish
+          path: RustPlusDesktop/bin/Installer/publish/
+          if-no-files-found: warn
