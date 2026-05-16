@@ -213,7 +213,6 @@ public partial class MainWindow
         _chkBuy    = new CheckBox { IsChecked = true };
 
         var wv = EmbeddedShopSearch;
-        _shopSearchWebView = wv;
 
         try
         {
@@ -225,8 +224,27 @@ public partial class MainWindow
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: dataPath);
             await wv.EnsureCoreWebView2Async(env);
 
+            // Only commit the field after CoreWebView2 is actually ready, so a
+            // failed init doesn't permanently block subsequent open attempts.
+            _shopSearchWebView = wv;
+
             wv.CoreWebView2.Settings.AreDevToolsEnabled = true;
             wv.CoreWebView2.WebMessageReceived += ShopSearch_WebMessageReceived;
+
+            wv.NavigationCompleted += async (_, args) =>
+            {
+                if (!args.IsSuccess)
+                {
+                    AppendLog($"[ShopSearch] Navigation failed: {args.WebErrorStatus}");
+                    return;
+                }
+                await Task.Delay(80);
+                await InjectItemsAsync();
+                AppendLog($"[ShopSearch] Pushing {_lastShops.Count} shops to WebView");
+                await PushShopsToWebViewAsync();
+                await PushAlertsToWebViewAsync();
+                UpdateShopSearchConfig();
+            };
 
             string html = BuildShopSearchHtml();
             if (!string.IsNullOrWhiteSpace(html))
@@ -239,20 +257,11 @@ public partial class MainWindow
             }
             else
                 wv.NavigateToString(FallbackHtml());
-
-            wv.NavigationCompleted += async (_, args) =>
-            {
-                if (!args.IsSuccess) return;
-                await Task.Delay(80);
-                await InjectItemsAsync();
-                await PushShopsToWebViewAsync();
-                await PushAlertsToWebViewAsync();
-                UpdateShopSearchConfig();
-            };
         }
         catch (Exception ex)
         {
-            AppendLog($"[ShopSearch] WebView2 Error: {ex.Message}");
+            _shopSearchWebView = null;
+            AppendLog($"[ShopSearch] WebView2 init failed: {ex.Message}. Is the WebView2 Runtime installed?");
         }
 
         if (_alertRules.All(r => !r.IsSaved))
